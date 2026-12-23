@@ -1,11 +1,7 @@
 """
-fipsign-mcp — MCP server for FIPSign post-quantum signing API.
+fipsign-mcp — MCP server for FIPSign: post-quantum signing and private certificate authority.
 
-Run with:
-    python -m fipsign_mcp.server
-
-Or via the installed entry point:
-    fipsign-mcp
+Run it with the ``fipsign-mcp`` command, or ``python -m fipsign_mcp.server``.
 """
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"

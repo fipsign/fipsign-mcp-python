@@ -2,227 +2,107 @@
 
 [![PyPI](https://img.shields.io/pypi/v/fipsign-mcp)](https://pypi.org/project/fipsign-mcp/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![NIST FIPS 204](https://img.shields.io/badge/NIST-FIPS%20204-blue)](https://csrc.nist.gov/pubs/fips/204/final)
 
-MCP server for [FIPSign](https://fipsign.dev) — post-quantum digital signing via **ML-DSA-44/65/87** (NIST FIPS 204).
+MCP server for [FIPSign](https://fipsign.dev): post-quantum signing and a private certificate authority with **ML-DSA** (NIST FIPS 204), from Claude Desktop, Claude Code or any MCP client. It runs on your computer over stdio. `@fipsign/mcp` is the same server in JavaScript: same tools, same behaviour.
 
-Gives Claude Desktop, Claude Code, and any MCP-compatible AI agent full access to the FIPSign API without writing code: sign payloads, verify tokens, issue and revoke post-quantum certificates, and monitor usage.
+## What you need
 
----
+1. Python 3.11 or later, and [uv](https://docs.astral.sh/uv/) for the `uvx` command (or `pip install fipsign-mcp` and use `fipsign-mcp` as the command)
+2. A FIPSign API key, from [app.fipsign.dev](https://app.fipsign.dev)
+3. For the certificate tools: a CA in the project, created from the dashboard
+
+## Install
+
+**Claude Desktop** — add this to `claude_desktop_config.json` (macOS: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`) and restart the app:
+
+```json
+{
+  "mcpServers": {
+    "fipsign": {
+      "command": "uvx",
+      "args": ["fipsign-mcp"],
+      "env": { "FIPSIGN_API_KEY": "pqa_your_api_key" }
+    }
+  }
+}
+```
+
+**Claude Code:**
+
+```bash
+claude mcp add fipsign -e FIPSIGN_API_KEY=pqa_your_api_key -- uvx fipsign-mcp
+```
+
+With `--scope project` it is written to `.mcp.json` at the root of the project. Do not commit a file that holds your key.
 
 ## Tools
 
-| Tool | Description | Token cost |
+| Tool | What it does | Tokens |
 |---|---|---|
-| `fipsign_health` | Check service status | free |
-| `fipsign_public_key` | Get the project's ML-DSA public key (requires API key) | free |
-| `fipsign_sign` | Sign any payload | 1 token |
-| `fipsign_verify` | Verify a signed token | 1 token |
-| `fipsign_revoke` | Permanently revoke a token | 1 token |
-| `fipsign_usage` | Get token balance and usage history | free |
-| `fipsign_generate_key_pair` | Generate an ML-DSA-65 key pair locally | free |
-| `fipsign_ca_issue` | Issue a post-quantum certificate | 1 token |
-| `fipsign_ca_revoke_cert` | Revoke a certificate | 1 token |
-| `fipsign_ca_get_cert` | Get certificate status by ID | free |
-| `fipsign_ca_get_crl` | Get the Certificate Revocation List | free |
+| `fipsign_health` | Check that the service is up | free |
+| `fipsign_public_key` | Public keys of the project | free |
+| `fipsign_sign` | Sign a short-lived token (60 seconds to 24 hours) | spends |
+| `fipsign_verify` | Check signature, expiry and revocation of a token | spends |
+| `fipsign_revoke` | Revoke a token | free |
+| `fipsign_usage` | Token balance and history | free |
+| `fipsign_generate_key_pair` | Create a device key pair (ML-DSA-65 or 87), saved to a file | free |
+| `fipsign_ca_issue` | Issue a certificate (PQCert or X.509) | spends |
+| `fipsign_ca_revoke_cert` | Revoke a certificate | free |
+| `fipsign_ca_get_cert` | Read a certificate and its status | free |
+| `fipsign_ca_get_crl` | Signed revocation list | free |
 
----
+The price of each operation is in the [cost table](https://fipsign.dev/guide#cost02). Mandate is not exposed by this server.
 
-## Prerequisites
+## Give it only the access it needs
 
-1. Python 3.10 or later
-2. A FIPSign account and API key — [create one free at app.fipsign.dev](https://app.fipsign.dev)
-3. For CA tools: a CA created inside your project from the dashboard
+An assistant can call any tool its key allows. Choose the scope of the API key in the dashboard accordingly:
 
----
+| Key scope | Tools that work |
+|---|---|
+| Full access | all of them |
+| Tokens (sign, verify, revoke) | health, public key, sign, verify, revoke, key pair, read certificate, revocation list |
+| Verify only | health, public key, verify, key pair, read certificate, revocation list |
 
-## Local testing before publishing
+The two revoke tools are marked as destructive, so that clients can ask before running them.
 
-### Level 1 — MCP Inspector (no Claude Desktop required)
+## Private keys
 
-The Inspector opens a browser UI where you can call each tool manually and inspect responses without Claude Desktop.
+`fipsign_generate_key_pair` writes the private key to a file that only your user can read (`~/.fipsign/keys` by default) and returns the public key and the path. **The private key never appears in the conversation.** `fipsign_ca_issue` takes that path as `keyFile`.
 
-```bash
-git clone https://github.com/fipsign/fipsign-mcp-python
-cd fipsign-mcp-python
-pip install -e .
-export FIPSIGN_API_KEY=pqa_your_real_key
-npx @modelcontextprotocol/inspector python -m fipsign_mcp.server
-```
+The file is JSON. Its `secretKey` is the 32-byte ML-DSA seed in base64, which `sign_challenge()` of the FIPSign SDKs takes. For a physical device, generate the key on the device itself ([web server guide](https://fipsign.dev/guide#rest11d)).
 
-Open the URL shown in the terminal (typically `http://localhost:5173`). Select a tool, fill in the parameters, and run it.
+## Configuration
 
-### Level 2 — Claude Desktop with local code (without publishing to PyPI)
+| Variable | Default | |
+|---|---|---|
+| `FIPSIGN_API_KEY` | — | Needed by every tool except health and key generation |
+| `FIPSIGN_KEY_DIR` | `~/.fipsign/keys` | Where private keys are written |
+| `FIPSIGN_BASE_URL` | `https://api.fipsign.dev` | For development. It has to be https, or localhost |
 
-Install in editable mode, then point Claude Desktop at the module:
+## Coming from 0.1
 
-```bash
-pip install -e .
-```
+- `fipsign_generate_key_pair` no longer returns `secretKey`: it returns `keyFile`.
+- `fipsign_ca_issue` accepts `keyFile` as well as `publicKey`.
+- Python 3.11 or later is needed (0.1 asked for 3.10).
 
-Add to your `claude_desktop_config.json` (see path below):
-
-```json
-{
-  "mcpServers": {
-    "fipsign": {
-      "command": "python",
-      "args": ["-m", "fipsign_mcp.server"],
-      "env": {
-        "FIPSIGN_API_KEY": "pqa_your_real_key"
-      }
-    }
-  }
-}
-```
-
-### Level 3 — Claude Desktop with published package (production)
-
-```json
-{
-  "mcpServers": {
-    "fipsign": {
-      "command": "uvx",
-      "args": ["fipsign-mcp"],
-      "env": {
-        "FIPSIGN_API_KEY": "pqa_your_real_key"
-      }
-    }
-  }
-}
-```
-
-Or with pip-installed package:
-
-```json
-{
-  "mcpServers": {
-    "fipsign": {
-      "command": "fipsign-mcp",
-      "env": {
-        "FIPSIGN_API_KEY": "pqa_your_real_key"
-      }
-    }
-  }
-}
-```
-
----
-
-## Installation for Claude Desktop
-
-`claude_desktop_config.json` is located at:
-- **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
-- **Linux:** `~/.config/Claude/claude_desktop_config.json`
-
-Add the `fipsign` entry inside `mcpServers` (create the file if it doesn't exist):
-
-```json
-{
-  "mcpServers": {
-    "fipsign": {
-      "command": "uvx",
-      "args": ["fipsign-mcp"],
-      "env": {
-        "FIPSIGN_API_KEY": "pqa_your_real_key"
-      }
-    }
-  }
-}
-```
-
-Restart Claude Desktop after editing the config.
-
----
-
-## Installation for Claude Code
+## Development
 
 ```bash
-claude mcp add fipsign -- env FIPSIGN_API_KEY=pqa_your_real_key uvx fipsign-mcp
+pip install -e '.[test]'
+pytest              # drives the server over stdio against a stand-in API
+FIPSIGN_API_KEY=pqa_... npx @modelcontextprotocol/inspector python -m fipsign_mcp.server
 ```
 
-Or manually in your project's `.claude/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "fipsign": {
-      "command": "uvx",
-      "args": ["fipsign-mcp"],
-      "env": {
-        "FIPSIGN_API_KEY": "pqa_your_real_key"
-      }
-    }
-  }
-}
-```
-
----
-
-## Environment variables
-
-| Variable | Required | Default | Description |
-|---|---|---|---|
-| `FIPSIGN_API_KEY` | Yes (for most tools) | — | Your FIPSign API key. Format: `pqa_` + 64 lowercase hex chars. Get one at app.fipsign.dev. |
-| `FIPSIGN_BASE_URL` | No | `https://api.fipsign.dev` | Override API base URL (useful for self-hosted instances or local dev). |
-
-`fipsign_health` and `fipsign_generate_key_pair` work without an API key. `fipsign_public_key` requires an API key — it returns the public key for the project associated with that key.
-
----
-
-## Key pair generation — Python vs JS SDK note
-
-`fipsign_generate_key_pair` returns the `secretKey` as the **32-byte ML-DSA-65 seed** (base64), not the 4032-byte expanded key returned by the JS SDK's `generateKeyPair()`. The `publicKey` (1952 bytes) is identical in both SDKs and fully compatible with `fipsign_ca_issue`.
-
-This difference only matters if you need to sign data locally on a Python device using the returned `secretKey`:
-
-```python
-from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
-import base64
-
-private_key = MLDSA65PrivateKey.from_seed_bytes(base64.b64decode(secret_key))
-signature   = private_key.sign(message)
-```
-
----
-
-## Usage examples
-
-Once configured, you can ask Claude:
-
-**Signing:**
-- *"Sign a token for user_123 with role admin that expires in 1 hour"*
-- *"Verify this token: { payload: '...', signature: '...', algorithm: 'ML-DSA-65', issuedAt: 123 }"* *(algorithm may be ML-DSA-44, ML-DSA-65, or ML-DSA-87 depending on the project)*
-- *"Revoke this token because the user logged out"*
-
-**Certificates:**
-- *"Generate a key pair for a new IoT device"*
-- *"Issue a certificate for device-serial-00123 using the public key I just generated, valid for 1 year"*
-- *"Check the revocation status of cert_abc123"*
-- *"Get the full CRL for our CA"*
-- *"Revoke certificate cert_abc123 — device was reported stolen"*
-
-**Monitoring:**
-- *"How many tokens do I have left this month?"*
-
----
-
-## Publishing to PyPI
+## Publishing
 
 ```bash
 pip install build twine
-python -m build
+rm -rf dist && python -m build
 twine upload dist/*
 ```
 
----
-
 ## Links
 
-- Dashboard: [app.fipsign.dev](https://app.fipsign.dev)
-- API status: [status.fipsign.dev](https://status.fipsign.dev)
-- JS SDK: [npmjs.com/package/fipsign-sdk](https://www.npmjs.com/package/fipsign-sdk)
-- Python SDK: [pypi.org/project/fipsign-sdk](https://pypi.org/project/fipsign-sdk/)
-- TypeScript MCP: [npmjs.com/package/@fipsign/mcp](https://www.npmjs.com/package/@fipsign/mcp)
-- NIST FIPS 204: [csrc.nist.gov/pubs/fips/204/final](https://csrc.nist.gov/pubs/fips/204/final)
+- [Developer guide](https://fipsign.dev/guide#mcp) · [Dashboard](https://app.fipsign.dev) · [Status](https://fipsign.openstatus.dev/)
+- Python SDK: [fipsign-sdk](https://pypi.org/project/fipsign-sdk/)
+- JavaScript version of this server: [@fipsign/mcp](https://www.npmjs.com/package/@fipsign/mcp)
